@@ -2,83 +2,80 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
+	"sync"
+	"sync/atomic"
 )
 
-type Person struct {
-	Name    string
-	Balance int
-	Product Product
-}
-type Product struct {
-	Name string
-	Sell int
-}
+var mtx sync.Mutex
+var money = atomic.Int64{}
+var bank = atomic.Int64{}
 
-var history []string
-
-func (person *Person) handlerPay(w http.ResponseWriter, r *http.Request) {
-	if person.Balance-person.Product.Sell >= 0 {
-		person.Balance -= person.Product.Sell
-		pokypka := person.Product.Name + " " + strconv.Itoa(person.Product.Sell) + ","
-		history = append(history, pokypka)
-		str := "Оплата прошла успешно! Вы купили на имя: " + person.Name + " - " + person.Product.Name + " cтоимость: " + strconv.Itoa(person.Product.Sell) + ". Ваш остаток: " + strconv.Itoa(person.Balance)
-		_, err := w.Write([]byte(str))
-		if err != nil {
-			fmt.Println("Error!")
-			return
-		} else {
-			fmt.Println("Оплата завершена")
-		}
-	} else {
-		str := "Недостаточно средств!"
-		_, err := w.Write([]byte(str))
-		if err != nil {
-			fmt.Println("Error", err)
-			return
-		} else {
-			fmt.Println("Нелостаточно средств!")
-			return
-		}
-
-	}
-}
-
-func (person *Person) handlerCancel(w http.ResponseWriter, r *http.Request) {
-	person.Balance += person.Product.Sell
-	str := "Оплата отменена, средства возвращены!"
-	_, err := w.Write([]byte(str))
+func payHandler(w http.ResponseWriter, r *http.Request) {
+	httpRequestBody, err := io.ReadAll(r.Body)
 	if err != nil {
 		fmt.Println("Error!")
 		return
-	} else {
-		fmt.Println("Средства возвращены!")
 	}
-}
 
-func handlerHistory(w http.ResponseWriter, r *http.Request) {
-	str := history
-	s := fmt.Sprintf("%v", str)
-	_, err := w.Write([]byte(s))
+	httpRequestString := string(httpRequestBody)
+
+	paymentAmount, err := strconv.Atoi(httpRequestString)
 	if err != nil {
-		fmt.Println("Error!")
+		fmt.Println("Error convert!", err)
+		return
+	}
+
+	mtx.Lock()
+	if money.Load()-int64(paymentAmount) < 0 {
+		fmt.Println("Error, no money!!")
 		return
 	} else {
-		fmt.Println("Список предоставлен!")
+		money.Add(int64(-paymentAmount))
+		fmt.Println("Списание прошло успешно! Остаток: ", money.Load())
 	}
+	mtx.Unlock()
+}
+
+func saveHandler(w http.ResponseWriter, r *http.Request) {
+	httpRequestBody, err := io.ReadAll(r.Body)
+	w.Write(httpRequestBody)
+	if err != nil {
+		fmt.Println("Error!", err)
+		return
+	}
+
+	httpRequestString := string(httpRequestBody)
+
+	saveAmount, err := strconv.Atoi(httpRequestString)
+	if err != nil {
+		fmt.Println("Error convert!", err)
+		return
+	}
+
+	mtx.Lock()
+	if money.Load() >= int64(saveAmount) {
+		money.Add(int64(-saveAmount))
+		bank.Add(int64(saveAmount))
+		fmt.Println("Новое значение денег: ", money.Load())
+		fmt.Println("Новое значение банка: ", bank.Load())
+	} else {
+		fmt.Println("Error, no money!")
+	}
+	mtx.Unlock()
+
 }
 
 func main() {
-	Alex := &Person{Name: "Alex", Balance: 10000, Product: Product{Name: "TV", Sell: 5500}}
+	money.Add(1000)
+	http.HandleFunc("/pay", payHandler)
+	http.HandleFunc("/save", saveHandler)
 
-	http.HandleFunc("/pay", Alex.handlerPay)
-	http.HandleFunc("/cancle", Alex.handlerCancel)
-	http.HandleFunc("/history", handlerHistory)
-
-	fmt.Println("Start")
+	fmt.Println("Start!")
 	err := http.ListenAndServe(":9091", nil)
 	if err != nil {
-		fmt.Println("Error! ln-25")
+		fmt.Println("Error!", err)
 	}
 }
